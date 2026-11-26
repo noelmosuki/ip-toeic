@@ -850,25 +850,42 @@ selectionAddButton.addEventListener('click',async()=>{
  const existing=vocab.find(v=>v[0].toLowerCase()===word.toLowerCase());
  if(existing){alert('この単語はすでに単語テストに登録されています');hideSelectionAdd();return}
  selectionAddButton.disabled=true;
- selectionAddButton.textContent='🔎 意味を調べています…';
+ selectionAddButton.textContent='意味を調べています…';
  let translated='';
+ const requestJson=async(url)=>{
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),8000);
+  try{
+   const response=await fetch(url,{signal:controller.signal,cache:'no-store'});
+   if(!response.ok)throw new Error('HTTP '+response.status);
+   return await response.json();
+  }finally{clearTimeout(timer)}
+ };
+ // まず従来のGoogle翻訳を試し、失敗した場合はMyMemoryで再試行
  try{
   const url='https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ja&dt=t&q='+encodeURIComponent(word);
-  const response=await fetch(url);
-  if(!response.ok)throw new Error('translation failed');
-  const data=await response.json();
+  const data=await requestJson(url);
   translated=(data[0]||[]).map(part=>part[0]||'').join('').trim();
   if(!translated)throw new Error('empty translation');
- }catch(error){translated=''}
+ }catch(error){
+  selectionAddButton.textContent='別の方法で再試行中…';
+  try{
+   const params=new URLSearchParams({q:word,langpair:'en|ja'});
+   const data=await requestJson('https://api.mymemory.translated.net/get?'+params.toString());
+   const candidate=String(data?.responseData?.translatedText||'').trim();
+   if(Number(data?.responseStatus)!==200||!candidate||candidate.toUpperCase().includes('MYMEMORY WARNING'))throw new Error(data?.responseDetails||'translation failed');
+   translated=candidate;
+  }catch(fallbackError){translated=''}
+ }
  selectionAddButton.disabled=false;
- selectionAddButton.textContent='📚 単語テストに追加';
+ selectionAddButton.textContent='単語テストに追加';
  let meaning=translated;
  if(!meaning){
-  meaning=prompt('自動翻訳できませんでした。「'+word+'」の意味を入力してください');
-  if(meaning===null)return;
+  meaning=prompt('自動翻訳できませんでした。通信状況を確認するか、「'+word+'」の意味を入力してください');
+  if(meaning===null){hideSelectionAdd();return}
  }else{
   meaning=prompt('自動取得した意味を確認してください（必要なら修正できます）',meaning);
-  if(meaning===null)return;
+  if(meaning===null){hideSelectionAdd();return}
  }
  if(!meaning.trim()){alert('意味を入力してください');return}
  const entry=[word,meaning.trim()];
